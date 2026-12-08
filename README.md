@@ -50,7 +50,8 @@ my-project/
 │   │   ├── Menus/                  # header, footer, legal
 │   │   ├── Migrations/             # changes to the data, run once on each site by `wp foehn migrate` (empty)
 │   │   ├── Seeders/                # MenusSeeder — the three menus, for `wp foehn seed`
-│   │   ├── foehn.config.php        # discovery cache, opt-in cleanup and security hooks
+│   │   ├── discovery.config.php    # discovery cache
+│   │   ├── foehn.config.php        # opt-in cleanup and security hooks
 │   │   └── page-cache.config.php   # static page cache, production only
 │   ├── assets/
 │   │   ├── css/app.css             # Tailwind entry point
@@ -80,7 +81,9 @@ my-project/
 
 Every class here is one a theme needs before it renders anything: the controllers that answer WordPress's template hierarchy, the menus the header and footer templates read, the context provider that puts `current_year` in the footer, the theme supports and the asset hooks. `MenusSeeder` fills the three menus, so an empty database gets them back with `wp foehn seed`.
 
-`foehn.config.php` opts into the framework's own cleanup and security hooks — `CleanHeadTags`, `DisableEmoji`, `DisableFileEditor`, `DisableGlobalStyles`, `DisableOembed`, `DisableVersionDisclosure`, `DisableXmlRpc`, `GenericLoginErrors`, `StudiometaUi`, `YouTubeNoCookieHooks` — and turns the discovery cache on. `page-cache.config.php` turns the static page cache on in production.
+`foehn.config.php` opts into the framework's own cleanup and security hooks — `CleanHeadTags`, `DisableEmoji`, `DisableFileEditor`, `DisableGlobalStyles`, `DisableOembed`, `DisableVersionDisclosure`, `DisableXmlRpc`, `GenericLoginErrors`, `StudiometaUi`, `YouTubeNoCookieHooks`. `discovery.config.php` turns the discovery cache on. `page-cache.config.php` turns the static page cache on in production.
+
+The starter has no error reporter: a project picks its error tracker. To send the exceptions that code reports to Sentry or OpenTelemetry, add a class of one line in `theme/app/`. See [Error reporting](https://studiometa.github.io/foehn-framework/guide/error-reporting#turn-on-sentry-or-opentelemetry).
 
 Put the files that must be at the document root, such as `robots.txt` or `.well-known/security.txt`, in `public/`. See [Public files](https://studiometa.github.io/foehn-framework/guide/public-files).
 
@@ -146,6 +149,7 @@ There is no JavaScript test setup here, because there is no JavaScript to test y
 After the new code is on the server, run the release step on the site, in this order:
 
 ```bash
+wp foehn salts:generate --yes          # the security keys .env does not set yet; keeps the others
 wp foehn migrate --force               # the migrations this site has not run; exit 1 when one fails
 wp foehn verify --profile=production   # exit 1 on unsafe configuration or on a pending migration
 ```
@@ -155,12 +159,16 @@ A change to the data that a release needs, such as a renamed meta key or a moved
 ## Tests
 
 ```bash
+composer analyse         # Mago static analysis of theme/app, with no baseline
+composer lint            # Mago lint and format check (`composer fix` corrects them)
 composer test            # unit tests, against WordPress function stubs
 composer test:smoke      # the site in a started ddev: home page, active theme
 ./tests/smoke/run.sh     # the site in a started ddev: boot, discovery cache, assets, password form
 ```
 
 The unit tests pass even when WordPress cannot boot, because they run against function stubs. The smoke tests ask the real site. Add a test to `tests/smoke/` for each page a release must not break.
+
+`composer analyse` reads `mago.toml`. It checks `theme/app/` against the code in `vendor/`, with the WordPress stubs of `php-stubs/wordpress-stubs`. After `composer update`, it lists each class that uses a Føhn class, interface or method that the update removed or changed. To read the plugins of the site too, add `web/wp-content/plugins` to `includes`.
 
 ## License
 
