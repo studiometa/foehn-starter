@@ -151,15 +151,27 @@ There is no JavaScript test setup here, because there is no JavaScript to test y
 
 ## Deploy
 
-After the new code is on the server, with `composer install --no-dev` and `npm ci && npm run build` done, run the release step on the site, in this order:
+After the new code is on the server, with `composer install --no-dev` and `npm ci && npm run build` done, run the release step on the site:
+
+```bash
+vendor/bin/wp foehn deploy --warm
+```
+
+WP-CLI is a dependency of the project (`wp-cli/wp-cli-bundle`): deploy scripts run `vendor/bin/wp`, at the version of `composer.lock`.
+
+It runs these steps in this order, and stops at the first one that fails:
 
 ```bash
 wp foehn salts:generate --yes          # the security keys .env does not set yet; keeps the others
+wp core update-db                      # the database upgrade of a new WordPress version
 wp foehn migrate --force               # the migrations this site has not run; exit 1 when one fails
+wp foehn discovery:clear               # the discovery cache of the previous release
 wp foehn cache:clear                   # the pages of the previous release
-wp foehn cache:warm --sync             # render the sitemap again, so the first visitors get cached pages
+wp foehn cache:warm --sync             # render the sitemap again, so the first visitors get cached pages (--warm)
 wp foehn verify --profile=production   # exit 1 on unsafe configuration or on a pending migration
 ```
+
+`vendor/bin/wp foehn deploy --dry-run` lists the steps. WordPress must be installed: check `vendor/bin/wp core is-installed` first on a new server.
 
 See [Deployment](https://studiometa.github.io/foehn-framework/guide/starter-theme#deployment) for the full list, and the [deploy script of the demo](https://github.com/studiometa/foehn-framework/blob/main/packages/demo/config/forge/deploy.sh) for a worked example.
 
@@ -171,11 +183,12 @@ A change to the data that a release needs, such as a renamed meta key or a moved
 composer analyse         # Mago static analysis of theme/app, with no baseline
 composer lint            # Mago lint and format check (`composer fix` corrects them)
 composer test            # unit tests, against WordPress function stubs
-composer test:smoke      # the site in a started ddev: home page, active theme
-./tests/smoke/run.sh     # the site in a started ddev: boot, discovery cache, assets, password form
+composer test:smoke      # the site in a started ddev: wp foehn smoke, active theme
+./tests/smoke/run.sh     # the site in a started ddev: wp foehn smoke, discovery cache, assets, password form
+ddev wp foehn smoke      # request the pages Føhn finds, fail on a server error or a PHP warning
 ```
 
-The unit tests pass even when WordPress cannot boot, because they run against function stubs. The smoke tests ask the real site. Add a test to `tests/smoke/` for each page a release must not break.
+The unit tests pass even when WordPress cannot boot, because they run against function stubs. The smoke tests ask the real site. `wp foehn smoke` requests the pages that Føhn finds (home page, archives, one post of each post type, one term of each taxonomy, the routes of the theme) and fails when a page returns a status of 500 or more or when PHP recorded a warning, shown on the page or not. To accept a known error for a time, add its fingerprint and a reason to `smoke-known-errors.json`. Add a test to `tests/smoke/` for each page that `wp foehn smoke` does not find, such as a URL with a parameter. See [Smoke](https://studiometa.github.io/foehn-framework/guide/cli-diagnostics#smoke).
 
 `composer analyse` reads `mago.toml`. It checks `theme/app/` against the code in `vendor/`, with the WordPress stubs of `php-stubs/wordpress-stubs`. After `composer update`, it lists each class that uses a Føhn class, interface or method that the update removed or changed. To read the plugins of the site too, add `web/wp-content/plugins` to `includes`.
 
