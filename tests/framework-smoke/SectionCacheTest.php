@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Studiometa\Foehn\Smoke\Support\Client;
 use Studiometa\Foehn\Smoke\Support\Site;
 
 /**
@@ -181,4 +182,86 @@ describe('cached section responses', function () {
         expect($response->status)->toBe(400);
         expect(Site::cachedPages())->toBeEmpty();
     });
+});
+
+describe('a section request with an encoded comma', function () {
+    // `Fetch` builds its `params` with `URLSearchParams`, which writes every comma as
+    // `%2C`. PHP keys the value decoded, so `?foehn_sections=post-count%2Cposts` and
+    // `?foehn_sections=post-count,posts` are one file. nginx cannot decode, so it declines
+    // the encoded spelling and the drop-in serves that same file.
+    beforeEach(function () {
+        $this->plugin = Site::path('web/wp-content/mu-plugins/smoke-section-pair.php');
+        copy(__DIR__ . '/fixtures/section-pair.php', $this->plugin);
+    });
+
+    afterEach(function () {
+        if (is_file($this->plugin)) {
+            unlink($this->plugin);
+        }
+    });
+
+    it('stores the encoded request under the comma key, and serves it from PHP', function () {
+        [$first, $second] = smokeGetTwice('/?foehn_sections=post-count%2Cposts');
+
+        expect($first->status)->toBe(200, $first->describe());
+        expect($first->body)
+            ->toContain('data-foehn-section="posts"')
+            ->toContain('data-foehn-section="post-count"')
+            ->not->toContain('<html');
+        expectCache($first, 'MISS', 'php');
+        expectCache($second, 'HIT', 'php');
+        expectSameBody($first, $second, 'the drop-in served bytes that are not the ones PHP stored');
+        expect(Site::cachedPages())->toBe([Site::host() . '/index__foehn_sections=post-count,posts&.html']);
+    });
+
+    it('serves both spellings from one file', function () {
+        // Encoded first: the comma form then finds the file on the fast path.
+        smokeWarm('/?foehn_sections=post-count%2Cposts');
+
+        $plain = smokeGet('/?foehn_sections=post-count,posts');
+
+        expectCache($plain, 'HIT', 'nginx');
+
+        // And the other way round, from a clear cache.
+        Site::clearCache();
+        smokeWarm('/?foehn_sections=post-count,posts');
+
+        $encoded = smokeGet('/?foehn_sections=post-count%2Cposts');
+
+        expectCache($encoded, 'HIT', 'php');
+        expect(Site::cachedPages())->toHaveCount(1);
+    });
+});
+
+describe('a section POST', function () {
+    it('answers the sections to a POST from the same origin, and stores nothing', function () {
+        $response = Client::post(
+            Site::url() . '/?foehn_sections=posts',
+            ['field' => 'value'],
+            [],
+            [
+                'Origin' => (string) Site::url(),
+                'Sec-Fetch-Site' => 'same-origin',
+            ],
+        );
+
+        expect($response->status)->toBe(200, $response->describe());
+        expect($response->body)->toContain('data-foehn-section="posts"')->not->toContain('<html');
+        expect($response->header('cache-control') ?? '')->toContain('no-store');
+        expectRendered($response, 'a section POST was stored');
+        expect(Site::cachedPages())->toBeEmpty();
+    });
+
+    it('answers 403 to a POST from another origin, before the page runs', function (array $headers) {
+        $response = Client::post(Site::url() . '/?foehn_sections=posts', ['field' => 'value'], [], $headers);
+
+        expect($response->status)->toBe(403, $response->describe());
+        expect($response->body)
+            ->toContain('<h1>Cross-origin request refused</h1>')
+            ->not->toContain('data-foehn-section="posts"');
+        expect(Site::cachedPages())->toBeEmpty();
+    })->with([
+        'Sec-Fetch-Site: cross-site' => [['Origin' => 'https://other.example', 'Sec-Fetch-Site' => 'cross-site']],
+        'an Origin on another host' => [['Origin' => 'https://other.example']],
+    ]);
 });
